@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import threading
 
+from article import analyze_article, normalize_article, prepare_links, read_public_article
 from domain import InputError, normalize_dataset, now
 from pipeline import analyze, search
 from model_client import OpenAICompatibleClient
@@ -22,6 +23,9 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/index.html": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
+STATIC["/topics"] = STATIC["/"]
+STATIC["/article"] = STATIC["/"]
+STATIC["/static/signal-field.png"] = ("signal-field.png", "image/png")
 STATIC["/static/app.js"] = STATIC["/app.js"]
 STATIC["/static/style.css"] = STATIC["/style.css"]
 
@@ -67,6 +71,18 @@ def _analyze(payload):
         payload.pop("secret", None)
         model_client = OpenAICompatibleClient(profile["base_url"], profile["api_key"])
     report = analyze(payload, research_client, model_client=model_client, model_name=profile["model"])
+    report["analysis_model"] = {key: profile[key] for key in ("id", "label", "provider", "model")}
+    return {"report": report}
+
+
+def _analyze_article(payload):
+    source = normalize_article(payload)
+    profile = SETTINGS.model_profile(payload.get("model"))
+    if profile["provider"] == "zhihu":
+        client = _zhihu_client(payload)
+    else:
+        client = OpenAICompatibleClient(profile["base_url"], profile["api_key"])
+    report = analyze_article(source, client, profile["model"])
     report["analysis_model"] = {key: profile[key] for key in ("id", "label", "provider", "model")}
     return {"report": report}
 
@@ -148,6 +164,12 @@ class Handler(BaseHTTPRequestHandler):
                 result = {"secret": SETTINGS.reveal(payload.get("target"))}
             elif self.path == "/api/analyze":
                 result = _analyze(payload)
+            elif self.path == "/api/article/read":
+                result = read_public_article(payload.get("url"))
+            elif self.path == "/api/article/analyze":
+                result = _analyze_article(payload)
+            elif self.path == "/api/links":
+                result = prepare_links(payload.get("links"))
             elif self.path == "/api/connect":
                 result = _connect(payload)
             elif self.path == "/api/search":

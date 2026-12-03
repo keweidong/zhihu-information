@@ -25,6 +25,12 @@ def request(path, body=None, extra_headers=None):
 
 status, headers, page = request("/")
 assert status == 200 and b"viewport" in page
+for route in ("/topics", "/article"):
+    route_status, route_headers, route_page = request(route)
+    assert route_status == 200 and "text/html" in route_headers["Content-Type"]
+    assert route_page == page
+status, image_headers, image = request("/static/signal-field.png")
+assert status == 200 and image_headers["Content-Type"] == "image/png" and image.startswith(b"\x89PNG\r\n\x1a\n")
 for path in re.findall(r'(?:src|href)="(/static/[^"?#]+)"', page.decode()):
     status, asset_headers, content = request(path)
     assert status == 200 and len(content) > 100, (path, status)

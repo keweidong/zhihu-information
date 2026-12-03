@@ -64,6 +64,9 @@ class Element {
   append(...elements) { elements.forEach((element) => { element.parentNode = this; this.children.push(element); }); }
   remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((element) => element !== this); }
   setAttribute(name, value) { this.attributes[name] = String(value); }
+  removeAttribute(name) { delete this.attributes[name]; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   focus() { this.owner.focused = this; }
   scrollIntoView() { this.owner.scrolled = this; }
   addEventListener(type, handler) {
@@ -103,10 +106,10 @@ function parseAttributes(text) {
   return attributes;
 }
 
-function createHarness({ hasSecret = false, config, configStatus = 200 } = {}) {
+function createHarness({ hasSecret = false, config, configStatus = 200, pathname = "/", hash = "" } = {}) {
   const elements = new Map();
   const owner = { downloads: [], blobs: new Map(), revoked: [], focused: null, scrolled: null };
-  for (const match of html.matchAll(/<([a-z]+)\b([^>]*\bid="[^"]+"[^>]*)>/g)) {
+  for (const match of html.matchAll(/<([a-z][a-z0-9]*)\b([^>]*\bid="[^"]+"[^>]*)>/g)) {
     const attributes = parseAttributes(match[2]);
     assert(!elements.has(attributes.id), `Duplicate HTML id: ${attributes.id}`);
     elements.set(attributes.id, new Element(match[1], attributes, owner));
@@ -138,9 +141,12 @@ function createHarness({ hasSecret = false, config, configStatus = 200 } = {}) {
     static createObjectURL(blob) { const url = `blob:test-${owner.blobs.size + 1}`; owner.blobs.set(url, blob); return url; }
     static revokeObjectURL(url) { owner.revoked.push(url); }
   }
+  const location = { pathname, hash };
+  const window = new Element("window", {}, owner);
+  window.scrollTo = ({ top }) => { owner.scrollTop = top; };
   const context = {
-    console, URL: TestURL, Blob, AbortController, document,
-    window: new Element("window", {}, owner),
+    console, URL: TestURL, Blob, AbortController, document, location, window,
+    history: { pushState(_state, _unused, path) { location.pathname = path; location.hash = ""; } },
     fetch: async (url, options) => {
       const captured = { url, method: options.method, headers: options.headers, body: options.body === undefined ? undefined : JSON.parse(options.body) };
       requests.push(captured);
@@ -155,7 +161,7 @@ function createHarness({ hasSecret = false, config, configStatus = 200 } = {}) {
   // No timers, web storage, browser, or privileged globals are available. The
   // production script is evaluated unmodified and no private state is exposed.
   vm.runInNewContext(application, context, { filename: "static/app.js" });
-  return { get, owner, requests, queue, document, reply(url, data, status = 200) { queue.push({ url, data, status }); } };
+  return { get, owner, requests, queue, document, location, window, reply(url, data, status = 200) { queue.push({ url, data, status }); } };
 }
 
 const sources = [
@@ -683,4 +689,81 @@ async function main() {
   console.log("PASS: saved-secret reveal/hide/clear and reload, custom-model create/edit/delete/default persistence, independent-key routing and endpoint-change safety, config failures and pending edits, credential/quotas validation and stale-result handling, search contract, keyword limits/deduplication, material selection, import, offline demo, real analysis error/success, JSON/Markdown downloads, secret exclusion, XSS/URL defense, and single-request behavior.");
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+async function testArticleWorkflow() {
+  const original = "https://zhuanlan.zhihu.com/p/123";
+  const alternate = "https://example.org/article";
+  const config = settingsConfig();
+  config.models.push({ id: "custom", label: "自定义模型", provider: "openai_compatible", model: "fixture", base_url: "https://api.example.org/v1" });
+  const ui = createHarness({ config, pathname: "/article" });
+  const { get } = ui;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(get("article-section").hidden, false);
+  assert.equal(get("workspace").hidden, true);
+  assert.equal(get("nav-article").attributes["aria-current"], "page");
+  await get("article-manage-models").dispatch("click");
+  assert.equal(get("settings-dialog").open, true);
+  await get("settings-close").dispatch("click");
+  assert.equal(get("settings-dialog").open, false);
+  assert.equal(get("article-analyze").disabled, false);
+  get("link-input").value = `${original}\ninvalid\n${alternate}`;
+  ui.reply("/api/links", { links: [original, alternate], duplicates: 0, invalid_lines: [2] });
+  await get("link-form").dispatch("submit");
+  assert.match(get("link-status").textContent, /第 2 行/);
+  await get("link-download").dispatch("click");
+  assert.equal((await lastDownload(ui)).text, `${original}\n${alternate}\n`);
+  await get("link-list").dispatch("click", { target: { dataset: { linkIndex: "0" } } });
+  assert.equal(get("article-url").value, original);
+  const snippet = "正文里包含可以追溯的明确论点。";
+  const comment = "作者还需要解释样本是如何选择的。";
+  get("article-comments").value = comment;
+  await get("article-comments").dispatch("input");
+  ui.reply("/api/article/read", { url: original, title: "文章题目", text: snippet, comments: ["不应覆盖现有草稿"], warnings: ["公开页预填。"] });
+  await get("article-read").dispatch("click");
+  assert.equal(get("article-text").value, snippet);
+  assert.equal(get("article-comments").value, comment);
+  assert.equal(get("article-scope").value, "excerpt");
+  get("article-model").value = "custom";
+  get("access-secret").value = SECRET;
+  const result = { report_type: "article", event: "文章题目", source: { url: original, content_scope: "excerpt", comments: [{ id: "c1", text: comment }] }, summary: "<script>bad()</script>正文介绍了试点。", points: [{ text: "正文论点", quote: snippet }], themes: [{ stance: "question", text: "样本选择待解释", refs: [{ comment_id: "c1", quote: comment }] }], warnings: ["只代表样本"], analysis_model: config.models.at(-1) };
+  ui.reply("/api/article/analyze", ({ body }) => {
+    assert.deepEqual(body, { url: original, title: "文章题目", text: snippet, comments: comment, content_scope: "excerpt", model: "custom" });
+    return { report: result };
+  });
+  await get("article-form").dispatch("submit");
+  assert.match(get("report-title").textContent, /单篇/);
+  assert.match(get("report-content").innerHTML, /样本选择待解释/);
+  assert(!get("report-content").innerHTML.includes("<script>"));
+  await get("export-markdown").dispatch("click");
+  const markdown = (await lastDownload(ui)).text;
+  assert(markdown.includes(`评论 c1：${comment}`));
+  assert(!markdown.includes("<script>"));
+  await get("nav-topics").dispatch("click");
+  assert.equal(ui.location.pathname, "/topics");
+  assert.equal(get("article-section").hidden, true);
+  assert.equal(get("workspace").hidden, false);
+  assert.equal(get("report-actions").hidden, true);
+  const demo = dataset("独立主题报告");
+  ui.reply("/api/demo", { ...demo, report: report(demo.event, true) });
+  await get("demo-button").dispatch("click");
+  assert.match(get("report-content").innerHTML, /独立主题报告/);
+  await get("nav-article").dispatch("click");
+  assert.equal(ui.location.pathname, "/article");
+  assert.equal(get("demo-notice").hidden, true);
+  assert.equal(get("article-text").value, snippet);
+  assert.match(get("report-content").innerHTML, /样本选择待解释/);
+  ui.location.pathname = "/topics";
+  await ui.window.dispatch("popstate");
+  assert.match(get("report-content").innerHTML, /独立主题报告/);
+  await get("nav-article").dispatch("click");
+  get("article-url").value = alternate;
+  await get("article-url").dispatch("input");
+  await get("article-form").dispatch("submit");
+  assert.match(get("article-status").textContent, /链接已更换/);
+  assert.equal(ui.requests.filter(({ url }) => url === "/api/article/analyze").length, 1);
+  await get("article-reset").dispatch("click");
+  assert.equal(get("article-text").value, "");
+  assert.equal(get("article-comments").value, "");
+  assert.equal(ui.queue.length, 0);
+}
+
+main().then(testArticleWorkflow).then(() => console.log("PASS: single-article workflow and pending links.")).catch((error) => { console.error(error); process.exitCode = 1; });

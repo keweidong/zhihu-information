@@ -2,7 +2,47 @@
 
 (() => {
   const $ = (id) => document.getElementById(id);
-  const state = { sources: [], evidence: [], warnings: [], selected: new Set(), report: null, demo: false, busy: false, busyAction: "", activeRequest: null, hasServerSecret: null, credentialRevision: 0, authVerified: false, searchVerified: false, quotas: [], configLoaded: false, configRevision: 0, savedSecret: false, secretSource: "none", models: [], defaultModel: "zhida-thinking-1p5", editingModelId: "", zhihuSecretRevealed: false, modelKeyRevealed: false };
+  const state = { sources: [], evidence: [], warnings: [], selected: new Set(), reports: { topics: null, article: null }, page: "topics", demo: false, busy: false, busyAction: "", activeRequest: null, hasServerSecret: null, credentialRevision: 0, authVerified: false, searchVerified: false, quotas: [], configLoaded: false, configRevision: 0, savedSecret: false, secretSource: "none", models: [], defaultModel: "zhida-thinking-1p5", editingModelId: "", zhihuSecretRevealed: false, modelKeyRevealed: false };
+  const pages = {
+    topics: { id: "/topics", title: "主题搜索", channel: "01", code: "TOPIC SEARCH", description: "从知乎讨论中追踪观点、筛选材料，再查看证据与分歧。" },
+    article: { id: "/article", title: "单篇分析", channel: "02", code: "ARTICLE ANALYSIS", description: "输入一篇文章的链接，梳理论证与评论，把每个结论追溯到原话。" },
+  };
+  const currentReport = () => state.reports[state.page];
+  function pageFromLocation() {
+    return location.pathname === "/article" || (location.pathname === "/" && location.hash === "#article-section") ? "article" : "topics";
+  }
+  function renderPage(focus = false) {
+    const page = pages[state.page];
+    $("workspace").hidden = state.page !== "topics";
+    $("topic-method").hidden = state.page !== "topics";
+    $("article-section").hidden = state.page !== "article";
+    $("demo-notice").hidden = !(state.page === "topics" && state.demo);
+    for (const key of Object.keys(pages)) {
+      const nav = $(key === "topics" ? "nav-topics" : "nav-article");
+      if (state.page === key) nav.setAttribute("aria-current", "page");
+      else nav.removeAttribute("aria-current");
+    }
+    $("page-kicker").textContent = `${page.channel} / ${page.code}`;
+    $("page-title").textContent = page.title;
+    $("page-description").textContent = page.description;
+    $("hero-channel").textContent = `CH ${page.channel}`;
+    document.title = `知见 · ${page.title}`;
+    if (focus) {
+      $("page-title").focus({ preventScroll: true });
+      window.scrollTo({ top: 0 });
+    }
+    renderReport();
+    renderProgress();
+  }
+  function changePage(key, event) {
+    if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (state.page === key) return;
+    history.pushState(null, "", pages[key].id);
+    state.page = key;
+    showStatus("");
+    renderPage(true);
+  }
   const dimensions = [
     { key: "accuracy", name: "事实准确性", weight: 30 },
     { key: "evidence", name: "证据质量", weight: 25 },
@@ -21,7 +61,7 @@
   function safeUrl(value) {
     try {
       const url = new URL(string(value));
-      return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+      return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : "";
     } catch { return ""; }
   }
   function link(value, title) {
@@ -41,6 +81,10 @@
     status.textContent = message;
     status.className = `notice ${type}`;
     status.hidden = !message;
+    const dialogStatus = $("settings-feedback");
+    dialogStatus.textContent = message;
+    dialogStatus.className = status.className;
+    dialogStatus.hidden = !message;
   }
   function scrollToStatus() { $("global-status").scrollIntoView({ behavior: "smooth", block: "center" }); }
 
@@ -118,6 +162,10 @@
     const locked = state.busy || !state.configLoaded;
     ["save-secret", "save-model", "model-select", "analysis-model-select", "model-profile-select"].forEach((id) => { $(id).disabled = locked; });
     $("manage-models").disabled = state.busy;
+    $("article-manage-models").disabled = state.busy;
+    $("settings-open").disabled = state.busy;
+    ["access-secret", "model-label", "model-provider", "model-name"].forEach((id) => { $(id).disabled = state.busy; });
+    $("connect-button").disabled = state.busy;
     $("research-toggle").disabled = state.busy;
     $("clear-secret").disabled = locked || !state.savedSecret;
     $("delete-model").disabled = locked || !editingModel();
@@ -150,11 +198,16 @@
     const previousChoice = analysisSelect.value;
     analysisSelect.innerHTML = `<option value="">使用默认 · ${escapeHtml(defaultProfile.label || defaultProfile.model)}</option>${options}`;
     analysisSelect.value = state.models.some((model) => model.id === previousChoice) ? previousChoice : "";
+    const articleChoice = $("article-model").value;
+    $("article-model").innerHTML = analysisSelect.innerHTML;
+    $("article-model").value = state.models.some((model) => model.id === articleChoice) ? articleChoice : "";
+    renderArticleModelHint();
     $("model-profile-select").innerHTML = '<option value="">新增配置</option>' + state.models.filter((model) => !model.builtin).map((model) => `<option value="${escapeHtml(model.id)}">${escapeHtml(model.label || model.model)}</option>`).join("");
     $("model-profile-select").value = editingModel() ? state.editingModelId : "";
     renderModelHint();
     updateSelection();
     updateSettingsControls();
+    updateArticleControls();
   }
   function renderModelHint() {
     const model = selectedAnalysisModel();
@@ -213,6 +266,36 @@
     $(toggleId).setAttribute("aria-pressed", "true");
   }
 
+  function articleModel() {
+    return state.models.find((model) => model.id === ($("article-model").value || state.defaultModel));
+  }
+
+  function renderArticleModelHint() {
+    const model = articleModel();
+    $("article-model-hint").textContent = !model ? "模型配置未就绪。" : model.provider === "zhihu"
+      ? `正文和评论将发送到知乎直答（${model.model}），不调用知乎搜索。`
+      : `正文和评论将发送到 ${model.base_url}（${model.model}），不使用知乎 Secret。`;
+  }
+
+  let pendingLinks = [];
+  let articleOwnerUrl = "";
+  const articleControls = ["article-url", "article-read", "article-reset", "article-title-input", "article-scope", "article-text", "article-comments", "link-input", "link-build", "link-download"];
+
+  function updateArticleControls() {
+    articleControls.forEach((id) => { $(id).disabled = state.busy; });
+    $("article-model").disabled = state.busy || !state.configLoaded;
+    $("article-analyze").disabled = state.busy || !articleModel();
+    $("article-read").textContent = state.busyAction === "article-read" ? "正在读取…" : "读取知乎公开页";
+    $("article-analyze").textContent = state.busyAction === "article-analyze" ? "正在分析…" : "分析本篇文章 ↗";
+    $("article-section").setAttribute("aria-busy", String(state.busy));
+  }
+
+  function renderProgress() {
+    const article = state.page === "article";
+    $("analysis-progress").hidden = !state.busy || state.busyAction !== (article ? "article-analyze" : "analyze");
+    $("analysis-progress-title").textContent = article ? "正在总结正文与评论样本" : "正在提炼观点并核验证据";
+  }
+
   function setBusy(busy, action = "") {
     state.busy = busy;
     state.busyAction = busy ? action : "";
@@ -220,11 +303,13 @@
     $("search-button").innerHTML = busy && action === "search" ? "正在检索讨论…" : '<span aria-hidden="true">⌕</span> 搜索相关讨论';
     $("demo-button").textContent = busy && action === "demo" ? "正在加载…" : "查看虚构演示";
     $("import-button").textContent = busy && action === "import" ? "正在导入…" : "导入 JSON";
-    $("analysis-progress").hidden = !(busy && action === "analyze");
+    renderProgress();
     $("workspace").setAttribute("aria-busy", String(busy));
     updateSelection();
     updateQueryButton();
     updateSettingsControls();
+    updateArticleControls();
+    renderPendingLinks();
   }
 
   function addQuery(value = "") {
@@ -259,8 +344,8 @@
     state.selected = new Set(state.sources.map((_, index) => index));
     state.demo = demo || state.sources.some((source) => source.provenance === "synthetic");
     $("event-input").value = string(data.event) || $("event-input").value;
-    $("demo-notice").hidden = !state.demo;
-    state.report = null;
+    $("demo-notice").hidden = !(state.page === "topics" && state.demo);
+    state.reports.topics = null;
     renderSources();
     renderReport();
   }
@@ -330,14 +415,39 @@
     }).join("") || '<p class="muted small-text">尚无独立外部证据，不应把讨论本身视为事实验证。</p>'}</div></div></details>${asArray(claim.warnings).length ? `<div class="claim-warnings">${claim.warnings.map((warning) => `<p>注意：${escapeHtml(warning)}</p>`).join("")}</div>` : ""}</article>`;
   }
 
+  const articleStances = { support: "支持", oppose: "反对", context: "补充", question: "疑问", mixed: "分歧" };
+  const articleGroups = [["正文要点", "points"], ["评论样本归纳", "themes"]];
+  const articleScope = (report) => report.source.content_scope === "full" ? "已核对全文" : "摘录 / 未核对";
+
+  function articleReportHtml(report) {
+    const comments = asArray(report.source.comments);
+    return `<section class="report-overview panel">
+      <div class="report-kicker"><span class="ai-badge">单篇文章 · AI 归纳</span><span>${articleScope(report)} · ${comments.length} 条评论样本</span></div>
+      <h3>${escapeHtml(report.event)}</h3><p class="article-source-link">${link(report.source.url, "查看原文")}</p>
+      <div class="article-report-section"><h4>正文摘要</h4><p class="report-summary">${escapeHtml(report.summary)}</p></div>
+      ${articleGroups.map(([title, key]) => `<div class="article-report-section"><h4>${title}</h4>${asArray(report[key]).length ? `<ol>${report[key].map((row) => `<li>${row.stance ? `<strong>${escapeHtml(articleStances[row.stance] || "评论主题")} · </strong>` : ""}${escapeHtml(row.text)}${row.quote ? `<blockquote>${escapeHtml(row.quote)}</blockquote>` : asArray(row.refs).map((ref) => `<blockquote>评论 ${escapeHtml(ref.comment_id)}：${escapeHtml(ref.quote)}</blockquote>`).join("")}</li>`).join("")}</ol>` : `<p class="field-hint">${key === "themes" && !comments.length ? "未提供评论，暂无评论分析。" : "未生成带原文引文的条目。"}</p>`}</div>`).join("")}
+      <section class="report-limits"><h4>材料覆盖与局限</h4><ul>${asArray(report.warnings).map((row) => `<li>${escapeHtml(row)}</li>`).join("")}</ul></section>
+    </section>`;
+  }
+
   function renderReport() {
-    const report = state.report;
+    const report = currentReport();
+    const isArticle = state.page === "article";
     const model = modelName(report?.analysis_model);
     $("report-model").hidden = !model;
     $("report-model").textContent = model ? `分析模型：${model}` : "";
     $("report-actions").hidden = !report;
+    $("report-title").textContent = isArticle ? "单篇文章分析报告" : "观点分析报告";
+    $("report-step").textContent = isArticle ? "02" : "03";
+    $("report-description").textContent = isArticle ? "正文主旨、评论主题与原话" : "观点、证据与评分";
+    if (report?.report_type === "article") {
+      $("report-content").innerHTML = articleReportHtml(report);
+      return;
+    }
     if (!report) {
-      $("report-content").innerHTML = '<div class="report-placeholder panel"><span aria-hidden="true">◎</span><div><h3>让结论经得起追问</h3><p>选择材料并开始分析后，这里会呈现共识、分歧、事实核验和观点质量评分。</p></div></div>';
+      const heading = isArticle ? "等待单篇分析" : "等待主题报告";
+      const description = isArticle ? "提交正文后，这里会显示文章主旨、正文要点和评论样本归纳。" : "选择讨论材料并分析后，这里会显示共识、分歧、核验状态与观点评分。";
+      $("report-content").innerHTML = `<div class="report-placeholder panel"><span aria-hidden="true">◎</span><div><h3>${heading}</h3><p>${description}</p></div></div>`;
       return;
     }
     const claims = asArray(report.claims);
@@ -361,7 +471,27 @@
     const safe = safeUrl(url);
     return safe ? `[${mdText(title || safe).replace(/\n/g, " ")}](<${safe.replace(/[<>\s\\]/g, (character) => encodeURIComponent(character))}>)` : mdText(title || "未提供有效链接");
   }
+  function markdownArticle(report) {
+    const lines = [`# ${mdText(report.event)}`, "", `来源：${mdLink(report.source.url, "查看原文")}`, "",
+      `正文范围：${articleScope(report)}；评论样本：${asArray(report.source.comments).length} 条`, "",
+      `分析模型：${mdText(modelName(report.analysis_model))}`, "", `生成时间：${mdText(report.generated_at)}`, "",
+      "## 正文摘要", "", mdText(report.summary), ""];
+    for (const [title, key] of articleGroups) {
+      lines.push(`## ${title}`, "");
+      const rows = asArray(report[key]);
+      if (!rows.length) lines.push(key === "themes" && !asArray(report.source.comments).length ? "未提供评论。" : "未生成带原文引文的条目。", "");
+      for (const row of rows) {
+        lines.push(`- ${row.stance ? `${mdText(articleStances[row.stance] || "评论主题")}：` : ""}${mdText(row.text).replace(/\n/g, "\n  ")}`, "");
+        const quotes = row.quote ? [row.quote] : asArray(row.refs).map((ref) => `评论 ${ref.comment_id}：${ref.quote}`);
+        for (const quote of quotes) lines.push(...mdText(quote).split("\n").map((line) => `  > ${line}`), "");
+      }
+    }
+    lines.push("## 材料覆盖与局限", "", ...asArray(report.warnings).map((row) => `- ${mdText(row)}`), "");
+    return lines.join("\n");
+  }
+
   function markdownReport(report) {
+    if (report.report_type === "article") return markdownArticle(report);
     const lines = [`# ${mdText(report.event || "事件观点报告")}`, "", "> AI 辅助评价：评分反映当前材料与证据下的观点质量，不代表客观真理的概率。", ""];
     if (report.demo) lines.push("> **虚构离线演示：内容、证据和评分均为预制，不代表真实知乎讨论。**", "");
     const model = modelName(report.analysis_model);
@@ -404,7 +534,7 @@
   }
 
   function download(content, extension, type, suffix = "观点报告") {
-    const event = state.report && suffix === "观点报告" ? state.report.event : $("event-input").value;
+    const event = suffix === "观点报告" ? currentReport()?.event : suffix === "待补链接" ? "知见" : $("event-input").value;
     const filename = `${string(event || "知乎事件").replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_").slice(0, 70)}-${suffix}.${extension}`;
     const blob = new Blob([content], { type });
     const url = URL.createObjectURL(blob);
@@ -468,12 +598,20 @@
     } finally { setBusy(false); }
   });
   $("analysis-model-select").addEventListener("change", renderModelHint);
-  $("manage-models").addEventListener("click", () => {
-    $("connection-settings").open = true;
-    $("model-settings").open = true;
-    $("model-settings").scrollIntoView({ block: "nearest" });
-    if (state.configLoaded) $("model-profile-select").focus();
-  });
+  function openSettings(manage = false) {
+    if (state.busy) return;
+    $("settings-dialog").showModal();
+    if (manage) {
+      $("connection-settings").open = true;
+      $("model-settings").open = true;
+      $("model-settings").scrollIntoView({ block: "nearest" });
+      if (state.configLoaded) $("model-profile-select").focus();
+    }
+  }
+  $("settings-open").addEventListener("click", () => openSettings());
+  $("settings-close").addEventListener("click", () => $("settings-dialog").close());
+  $("manage-models").addEventListener("click", () => openSettings(true));
+  $("article-manage-models").addEventListener("click", () => openSettings(true));
   $("model-profile-select").addEventListener("change", () => { if (!state.busy) loadModelEditor($("model-profile-select").value); });
   $("research-toggle").addEventListener("change", renderModelHint);
   $("model-provider").addEventListener("change", () => {
@@ -587,6 +725,125 @@
     } finally { setBusy(false); }
   });
 
+  function articleStatus(message, isError = false) {
+    $("article-status").textContent = message;
+    $("article-status").classList.toggle("article-error", isError);
+  }
+
+  function hasArticleDraft() {
+    return ["article-title-input", "article-text", "article-comments"].some((id) => $(id).value.trim());
+  }
+
+  function checkArticleDraft(address) {
+    if (hasArticleDraft() && articleOwnerUrl && articleOwnerUrl !== address) {
+      throw new Error("链接已更换。请先保存或清空上一条链接的正文和评论，再填入新材料。");
+    }
+  }
+
+  function renderPendingLinks() {
+    const list = $("link-list");
+    list.hidden = !pendingLinks.length;
+    $("link-download").hidden = list.hidden;
+    list.innerHTML = pendingLinks.map((url, index) => `<li>${link(url, url)} <button class="text-button" type="button" data-link-index="${index}" ${state.busy ? "disabled" : ""}>填入单篇分析</button></li>`).join("");
+  }
+
+  $("article-model").addEventListener("change", renderArticleModelHint);
+  $("article-reset").addEventListener("click", () => {
+    if (state.busy) return;
+    for (const id of ["article-title-input", "article-text", "article-comments"]) $(id).value = "";
+    $("article-scope").value = "excerpt";
+    articleOwnerUrl = "";
+    articleStatus("已清空正文和评论，链接保留。");
+  });
+  for (const id of ["article-title-input", "article-text", "article-comments"]) {
+    $(id).addEventListener("input", () => {
+      if (!hasArticleDraft()) articleOwnerUrl = "";
+      else if (!articleOwnerUrl) articleOwnerUrl = $("article-url").value.trim();
+    });
+  }
+  $("article-url").addEventListener("input", () => {
+    const address = $("article-url").value.trim();
+    try { checkArticleDraft(address); articleStatus("可读取知乎公开页，或粘贴正文和评论。"); }
+    catch (error) { articleStatus(error.message, true); }
+  });
+  $("article-read").addEventListener("click", async () => {
+    if (state.busy) return;
+    const url = $("article-url").value.trim();
+    if (!url) { articleStatus("请先输入文章链接。", true); $("article-url").focus(); return; }
+    try { checkArticleDraft(url); }
+    catch (error) { articleStatus(error.message, true); return; }
+    const hadDraft = hasArticleDraft();
+    setBusy(true, "article-read");
+    articleStatus("正在尝试读取知乎公开页…");
+    try {
+      const page = await request("/api/article/read", { url });
+      if (!page || !string(page.text).trim() || !safeUrl(page.url)) throw new Error("公开页未返回可用正文。");
+      $("article-url").value = page.url;
+      articleOwnerUrl = page.url;
+      if (!$("article-title-input").value.trim()) $("article-title-input").value = string(page.title);
+      if (!$("article-text").value.trim()) { $("article-text").value = page.text; $("article-scope").value = "excerpt"; }
+      if (!$("article-comments").value.trim()) $("article-comments").value = asArray(page.comments).join("\n");
+      articleStatus(`${hadDraft ? "已保留现有草稿，仅补空白字段。" : "已预填公开页材料。"}${asArray(page.warnings).join(" ")}`);
+    } catch (error) { articleStatus(error.message, true); }
+    finally { setBusy(false); }
+  });
+  $("article-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (state.busy) return;
+    const model = articleModel();
+    const url = $("article-url").value.trim();
+    const body = $("article-text").value.trim();
+    if (!model || !url || !body) { articleStatus("请填写文章链接、正文或摘录，并选择分析模型。", true); return; }
+    try { checkArticleDraft(url); }
+    catch (error) { articleStatus(error.message, true); return; }
+    const payload = { url, title: $("article-title-input").value.trim(), text: body,
+      content_scope: $("article-scope").value || "excerpt", comments: $("article-comments").value, model: model.id };
+    const secret = model.provider === "zhihu" ? zhihuSecretDraft() : "";
+    if (secret) payload.secret = secret;
+    articleOwnerUrl = url;
+    articleStatus("正在归纳正文和评论样本…");
+    setBusy(true, "article-analyze");
+    try {
+      const data = await request("/api/article/analyze", payload);
+      if (data?.report?.report_type !== "article" || !data.report.source) throw new Error("服务未返回可用的单篇报告。");
+      state.reports.article = data.report;
+      articleStatus("单篇分析已完成。");
+      if (state.page === "article") {
+        renderReport();
+        $("report-section").scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    } catch (error) { articleStatus(error.message, true); }
+    finally { setBusy(false); }
+  });
+  $("link-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (state.busy || !$("link-input").value.trim()) return;
+    const links = $("link-input").value;
+    setBusy(true, "links");
+    try {
+      const data = await request("/api/links", { links });
+      pendingLinks = asArray(data.links).filter((url) => Boolean(safeUrl(url)));
+      const invalid = asArray(data.invalid_lines);
+      $("link-status").textContent = `待补 ${pendingLinks.length} 条，去重 ${data.duplicates || 0} 条。${invalid.length ? ` 无效链接在第 ${invalid.join("、")} 行。` : ""}`;
+    } catch (error) { $("link-status").textContent = error.message; }
+    finally { setBusy(false); }
+  });
+  $("link-list").addEventListener("click", (event) => {
+    const index = event.target.dataset.linkIndex;
+    if (state.busy || index === undefined || !pendingLinks[index]) return;
+    const url = pendingLinks[index];
+    if (hasArticleDraft() && url !== $("article-url").value.trim()) {
+      $("link-status").textContent = "单篇分析已有草稿。请先清空正文和评论，再填入其他链接。";
+      return;
+    }
+    $("article-url").value = url;
+    articleStatus("已填入候选链接。");
+    $("article-url").focus();
+  });
+  $("link-download").addEventListener("click", () => {
+    if (!state.busy && pendingLinks.length) download(`${pendingLinks.join("\n")}\n`, "txt", "text/plain;charset=utf-8", "待补链接");
+  });
+
   $("add-query").addEventListener("click", () => addQuery());
   $("search-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -621,7 +878,7 @@
       const data = await request("/api/demo");
       installDataset(data, true);
       if (data.report) {
-        state.report = { ...data.report, demo: true };
+        state.reports.topics = { ...data.report, demo: true };
         renderReport();
       }
       showStatus("已加载虚构的离线示例及预制报告，没有联网检索或调用 AI。", "success");
@@ -679,7 +936,7 @@
       return;
     }
     const body = { event: topic, sources: selectedSources, evidence: state.evidence, secret: zhihuSecretDraft(), model: model.id, research: $("research-toggle").checked };
-    state.report = null;
+    state.reports.topics = null;
     renderReport();
     showStatus(state.demo ? "当前材料为虚构演示。真实分析需要先搜索或导入真实材料，后端会校验材料与密钥。" : `正在使用 ${modelName(model)} 提炼观点并核验事实，请保持页面打开。`);
     setBusy(true, "analyze");
@@ -687,7 +944,7 @@
     try {
       const data = await request("/api/analyze", body);
       if (!data.report || typeof data.report !== "object") throw new Error("服务未返回可用报告。请查看服务日志后重试。");
-      state.report = data.report;
+      state.reports.topics = data.report;
       renderReport();
       showStatus(`分析完成，提炼出 ${asArray(data.report.claims).length} 项观点。请结合原文和核验证据阅读评分。`, "success");
     } catch (error) { showStatus(error.message, "error"); scrollToStatus(); }
@@ -695,11 +952,22 @@
   });
 
   $("export-materials").addEventListener("click", () => download(JSON.stringify({ event: $("event-input").value.trim(), sources: state.sources, evidence: state.evidence }, null, 2), "json", "application/json;charset=utf-8", "分析材料"));
-  $("export-json").addEventListener("click", () => { if (state.report) download(JSON.stringify(state.report, null, 2), "json", "application/json;charset=utf-8"); });
-  $("export-markdown").addEventListener("click", () => { if (state.report) download(markdownReport(state.report), "md", "text/markdown;charset=utf-8"); });
+  $("export-json").addEventListener("click", () => { const report = currentReport(); if (report) download(JSON.stringify(report, null, 2), "json", "application/json;charset=utf-8"); });
+  $("export-markdown").addEventListener("click", () => { const report = currentReport(); if (report) download(markdownReport(report), "md", "text/markdown;charset=utf-8"); });
+
+  $("nav-topics").addEventListener("click", (event) => changePage("topics", event));
+  $("nav-article").addEventListener("click", (event) => changePage("article", event));
+  window.addEventListener("popstate", () => {
+    state.page = pageFromLocation();
+    showStatus("");
+    renderPage();
+  });
+  state.page = pageFromLocation();
+  renderPage();
 
   updateSelection();
   loadModelEditor("");
+  updateArticleControls();
   window.addEventListener("pagehide", () => { if (state.activeRequest) state.activeRequest.abort(); });
   const initialConfigRevision = state.configRevision;
   request("/api/config", undefined, false).then((config) => {

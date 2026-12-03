@@ -3,26 +3,102 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="dark">
   <meta name="description" content="检索知乎讨论，追溯观点与证据，形成透明的 AI 辅助评价。">
-  <title>知见 · 知乎事件观点分析器</title>
+  <title>知见 · 主题搜索</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">跳到工作区</a>
   <header class="site-header">
-    <a class="brand" href="#" aria-label="知见首页"><span class="brand-icon" aria-hidden="true">知</span><span>知见<small>事件观点分析器</small></span></a>
-    <nav aria-label="页面导航"><a href="#workspace">检索材料</a><a href="#report-section">观点报告</a><span class="local-badge"><i></i> 本地工作区</span></nav>
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="知见首页"><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="8"/><ellipse cx="16" cy="16" rx="14" ry="5" transform="rotate(-35 16 16)"/><circle cx="16" cy="16" r="2" class="brand-core"/></svg></span><span>知见<small>ZHĪJIÀN / RESEARCH</small></span></a>
+      <nav class="site-nav" aria-label="工作区切换">
+        <a id="nav-topics" href="/topics" aria-current="page"><span>01</span> 主题搜索</a>
+        <a id="nav-article" href="/article"><span>02</span> 单篇分析</a>
+      </nav>
+      <div class="header-tools"><span class="local-badge"><i></i> 本地工作区</span><button id="settings-open" class="button settings-trigger" type="button" aria-haspopup="dialog"><span aria-hidden="true">⚙</span> 设置</button></div>
+    </div>
   </header>
 
-  <main>
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-heading"><div><p class="eyebrow">CONTROL / SETTINGS</p><h2 id="settings-title">接口与模型设置</h2></div><button id="settings-close" class="button secondary-button" type="button" autofocus>关闭</button></div>
+    <div id="settings-feedback" class="notice" role="status" hidden></div>
+    <details id="connection-settings" class="connection-settings" open>
+      <summary>接口与默认模型 <span id="connection-dot" class="connection-dot"></span></summary>
+      <label for="access-secret">知乎 Access Secret</label>
+      <div class="secret-field"><input id="access-secret" type="password" autocomplete="off" spellcheck="false" placeholder="输入密钥，或使用已保存配置"><button id="toggle-secret" class="button secondary-button" type="button" aria-pressed="false" aria-controls="access-secret">显示</button></div>
+      <div class="settings-actions"><button id="save-secret" class="button secondary-button" type="button" disabled>保存密钥</button><button id="clear-secret" class="text-button danger-button" type="button" disabled>清除已保存密钥</button></div>
+      <p id="secret-hint" class="field-hint">正在读取本机配置。保存后刷新可继续使用，密钥不会进入材料或报告导出。</p>
+      <p class="field-hint"><a href="https://developer.zhihu.com/profile" target="_blank" rel="noopener noreferrer">前往知乎开放平台获取 Access Secret</a>，登录后在个人中心复制，只在本页填写。</p>
+      <button class="button secondary-button connection-button" id="connect-button" type="button">验证密钥与额度</button>
+      <p class="field-hint">免费查询剩余额度。输入新密钥时，验证成功后会保存到本机。</p>
+      <p id="connection-status" class="connection-status" role="status" aria-live="polite">知乎连接尚未验证。</p>
+      <div id="connection-quotas" class="connection-quotas" hidden></div>
+      <label for="model-select">默认分析模型</label>
+      <select id="model-select"><option value="zhida-thinking-1p5">深度分析 · zhida-thinking-1p5</option><option value="zhida-fast-1p5">快速分析 · zhida-fast-1p5</option></select>
+      <p id="model-status" class="settings-status" role="status" aria-live="polite">正在读取模型配置…</p>
+      <details id="model-settings" class="model-settings">
+        <summary>管理自定义模型</summary>
+        <label for="model-profile-select">选择要编辑的配置</label>
+        <select id="model-profile-select"><option value="">新增配置</option></select>
+        <label for="model-label">配置名称</label><input id="model-label" type="text" maxlength="80" autocomplete="off" placeholder="例如：我的分析模型">
+        <label for="model-provider">接口类型</label><select id="model-provider"><option value="openai_compatible">OpenAI 兼容接口</option><option value="zhihu">知乎直答</option></select>
+        <label for="model-name">模型 ID</label><input id="model-name" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="填写服务商提供的模型 ID">
+        <div id="custom-api-fields">
+          <label for="model-base-url">Base URL</label><input id="model-base-url" type="text" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1">
+          <label for="model-api-key">独立 API Key</label><div class="secret-field"><input id="model-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="输入此模型服务商的 API Key"><button id="toggle-model-key" class="button secondary-button" type="button" aria-pressed="false" aria-controls="model-api-key">显示</button></div>
+          <label class="checkbox-label" for="clear-model-key"><input id="clear-model-key" type="checkbox">保存时清除已有 API Key</label>
+          <p id="model-key-hint" class="field-hint">单独配置此服务的密钥；不会使用知乎 Access Secret。</p>
+        </div>
+        <div class="settings-actions"><button id="save-model" class="button secondary-button" type="button" disabled>保存模型配置</button><button id="delete-model" class="text-button danger-button" type="button" disabled>删除此配置</button></div>
+        <p class="field-hint">可保存多条配置。每条配置保存后都会加入“本次分析模型”列表，API Key 加密保存在本机。</p>
+      </details>
+    </details>
+  </dialog>
+
+  <main id="main-content" tabindex="-1">
     <section class="hero" aria-labelledby="page-title">
-      <div><p class="eyebrow">从讨论出发，回到证据</p><h1 id="page-title">看见观点，<span>也看清依据。</span></h1><p class="hero-description">搜索一个事件，筛选相关讨论与评论。将观点、反驳和核验依据放在一起，形成可追溯的 0–100 分评价。</p></div>
-      <div class="hero-note"><span class="note-mark" aria-hidden="true">↗</span><div><strong>热度帮助发现，证据决定判断</strong><p>赞同数和评论数仅用于筛选，不进入正确性评分。</p></div></div>
+      <div class="hero-content"><p id="page-kicker" class="eyebrow"><span class="signal-dot" aria-hidden="true"></span> 01 / TOPIC SEARCH</p><h1 id="page-title" tabindex="-1">主题搜索</h1><p id="page-description" class="hero-description">从知乎讨论中追踪观点、筛选材料，再查看证据与分歧。</p></div>
+      <div class="hero-visual" aria-hidden="true"><span>ZH / SIGNAL FIELD</span><span id="hero-channel">CH 01</span></div>
     </section>
 
     <div id="global-status" class="notice" role="status" aria-live="polite" hidden></div>
     <div id="demo-notice" class="notice demo-notice" hidden><strong>当前展示虚构的离线演示</strong><span>示例人物、内容、证据和评分均为预制演示，不代表真实知乎讨论，未联网检索或调用 AI。点击“开始分析”会请求真实后端。</span></div>
+
+    <section class="article-layout" id="article-section" aria-labelledby="article-heading" hidden>
+      <div class="article-workbench panel">
+      <div class="section-heading"><span class="step-number">01</span><div><h2 id="article-heading">文章与评论材料</h2><p>粘贴链接后读取公开页，或手动补充文本</p></div></div>
+      <form id="article-form">
+        <label for="article-url">文章链接</label>
+        <div class="article-url-row"><input id="article-url" type="url" maxlength="3000" required placeholder="知乎专栏、具体回答或其他文档链接"><button class="button secondary-button" id="article-read" type="button">读取知乎公开页</button></div>
+        <p class="field-hint" id="article-status" role="status" aria-live="polite">知乎公开页可尝试预填。其他文档或未读到的内容可直接粘贴。</p>
+        <div class="article-fields">
+          <div><label for="article-title-input">文章标题 <span class="muted">可选</span></label><input id="article-title-input" maxlength="500" autocomplete="off"></div>
+          <div><label for="article-scope">正文范围</label><select id="article-scope"><option value="excerpt" selected>摘录 / 未核对</option><option value="full">已核对全文</option></select></div>
+          <div><label for="article-text">正文或摘录</label><textarea id="article-text" rows="7" maxlength="30000" placeholder="粘贴正文或需要分析的摘录" required></textarea></div>
+          <div><label for="article-comments">评论样本 <span class="muted">可选，每行一条</span></label><textarea id="article-comments" rows="7" maxlength="70000" placeholder="每行粘贴一条评论，保留必要上下文"></textarea></div>
+          <div><div class="label-row"><label for="article-model">本次分析模型</label><button id="article-manage-models" class="text-button" type="button" aria-haspopup="dialog">管理模型</button></div><select id="article-model" disabled><option value="">读取模型配置中…</option></select></div>
+          <div class="article-submit"><p class="field-hint" id="article-model-hint" aria-live="polite">正文和评论将发送到所选模型。</p><div class="article-buttons"><button class="text-button" id="article-reset" type="button">清空材料</button><button class="button accent-button" id="article-analyze" type="submit" disabled>分析本篇文章 <span aria-hidden="true">↗</span></button></div></div>
+        </div>
+      </form>
+      </div>
+      <aside class="article-rail" aria-label="文章工具">
+        <details class="link-inbox panel" open>
+        <summary><span class="step-number">＋</span> 批量链接待补</summary>
+        <p class="field-hint">把搜索到的候选链接集中整理，再逐条查看和补充。</p>
+        <form id="link-form">
+          <label for="link-input">候选链接 <span class="muted">每行一条，最多 50 条</span></label>
+          <textarea id="link-input" rows="3" maxlength="64000" required></textarea>
+          <div class="link-actions"><button class="button secondary-button" id="link-build" type="submit">生成待补清单</button><button class="text-button" id="link-download" type="button" hidden>下载链接清单</button></div>
+        </form>
+        <p class="field-hint" id="link-status" role="status" aria-live="polite"></p>
+        <ol id="link-list" class="link-list" hidden></ol>
+        </details>
+        <div class="article-guide panel"><span class="eyebrow">COVERAGE / 材料范围</span><h3>引文可回查，样本有边界</h3><p>报告区分作者主张和评论主题。评论仅代表所提供的样本，不推断整个评论区的支持率。</p></div>
+      </aside>
+    </section>
 
     <section class="workspace" id="workspace" aria-label="检索与材料选择">
       <aside class="search-panel panel">
@@ -41,40 +117,9 @@
             <div><label for="start-date">开始日期</label><input id="start-date" name="start_date" type="date"></div>
             <div><label for="end-date">结束日期</label><input id="end-date" name="end_date" type="date"></div>
           </div>
-          <details id="connection-settings" class="connection-settings" open>
-            <summary>接口与分析模型 <span id="connection-dot" class="connection-dot"></span></summary>
-            <label for="access-secret">知乎 Access Secret</label>
-            <div class="secret-field"><input id="access-secret" type="password" autocomplete="off" spellcheck="false" placeholder="输入密钥，或使用已保存配置"><button id="toggle-secret" class="button secondary-button" type="button" aria-pressed="false" aria-controls="access-secret">显示</button></div>
-            <div class="settings-actions"><button id="save-secret" class="button secondary-button" type="button" disabled>保存密钥</button><button id="clear-secret" class="text-button danger-button" type="button" disabled>清除已保存密钥</button></div>
-            <p id="secret-hint" class="field-hint">正在读取本机配置。保存后刷新可继续使用，密钥不会进入材料或报告导出。</p>
-            <p class="field-hint"><a href="https://developer.zhihu.com/profile" target="_blank" rel="noopener noreferrer">前往知乎开放平台获取 Access Secret</a>，登录后在个人中心复制，只在本页填写。</p>
-            <button class="button secondary-button connection-button" id="connect-button" type="button">验证密钥与额度</button>
-            <p class="field-hint">免费查询剩余额度。输入新密钥时，验证成功后会保存到本机。</p>
-            <p id="connection-status" class="connection-status" role="status" aria-live="polite">知乎连接尚未验证。</p>
-            <div id="connection-quotas" class="connection-quotas" hidden></div>
-            <label for="model-select">默认分析模型</label>
-            <select id="model-select"><option value="zhida-thinking-1p5">深度分析 · zhida-thinking-1p5</option><option value="zhida-fast-1p5">快速分析 · zhida-fast-1p5</option></select>
-            <p id="model-status" class="settings-status" role="status" aria-live="polite">正在读取模型配置…</p>
-            <details id="model-settings" class="model-settings">
-              <summary>管理自定义模型</summary>
-              <label for="model-profile-select">选择要编辑的配置</label>
-              <select id="model-profile-select"><option value="">新增配置</option></select>
-              <label for="model-label">配置名称</label><input id="model-label" type="text" maxlength="80" autocomplete="off" placeholder="例如：我的分析模型">
-              <label for="model-provider">接口类型</label><select id="model-provider"><option value="openai_compatible">OpenAI 兼容接口</option><option value="zhihu">知乎直答</option></select>
-              <label for="model-name">模型 ID</label><input id="model-name" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="填写服务商提供的模型 ID">
-              <div id="custom-api-fields">
-                <label for="model-base-url">Base URL</label><input id="model-base-url" type="text" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1">
-                <label for="model-api-key">独立 API Key</label><div class="secret-field"><input id="model-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="输入此模型服务商的 API Key"><button id="toggle-model-key" class="button secondary-button" type="button" aria-pressed="false" aria-controls="model-api-key">显示</button></div>
-                <label class="checkbox-label" for="clear-model-key"><input id="clear-model-key" type="checkbox">保存时清除已有 API Key</label>
-                <p id="model-key-hint" class="field-hint">单独配置此服务的密钥；不会使用知乎 Access Secret。</p>
-              </div>
-              <div class="settings-actions"><button id="save-model" class="button secondary-button" type="button" disabled>保存模型配置</button><button id="delete-model" class="text-button danger-button" type="button" disabled>删除此配置</button></div>
-              <p class="field-hint">可保存多条配置。每条配置保存后都会加入“本次分析模型”列表，API Key 加密保存在本机。</p>
-            </details>
-          </details>
           <button class="button primary-button search-button" id="search-button" type="submit"><span aria-hidden="true">⌕</span> 搜索相关讨论</button>
         </form>
-        <div class="divider"><span>或使用已有材料</span></div>
+        <div class="divider"><span>离线与导入</span></div>
         <div class="import-actions"><button class="button secondary-button" id="import-button" type="button">导入 JSON</button><button class="button secondary-button" id="demo-button" type="button">查看虚构演示</button></div>
         <input id="import-file" type="file" accept=".json,application/json" hidden>
         <p class="field-hint import-hint">导入含 event、sources 和 evidence 的材料文件，可补充全文、评论和外部证据。完整 JSON 请求上限 2 MB；单次分析最多 20 篇材料、100 条评论。</p>
@@ -84,7 +129,7 @@
         <div class="section-heading materials-heading"><span class="step-number">02</span><div><h2>选择讨论材料</h2><p id="materials-description">保留不同立场，让观点有上下文</p></div><span class="count-pill" id="source-count">0 篇</span></div>
         <div id="material-warnings" hidden></div>
         <div class="materials-toolbar" id="materials-toolbar" hidden><div><button id="select-all" class="text-button" type="button">全选</button><span class="toolbar-separator">/</span><button id="select-none" class="text-button" type="button">清空</button><span id="selection-count" class="muted"></span></div><button class="text-button" id="export-materials" type="button">导出材料 JSON</button></div>
-        <div id="sources-list" class="sources-list"><div class="empty-state"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div><h3>一次检索，展开多种视角</h3><p>输入事件搜索相关讨论，或加载离线示例。<br>材料的完整程度会直接影响判断。</p><div class="empty-tags"><span>问题与文章</span><span>正文与评论</span><span>外部证据</span></div></div></div>
+        <div id="sources-list" class="sources-list"><div class="empty-state"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div><p class="eyebrow">STANDBY / 等待检索</p><h3>等待导入讨论材料</h3><p>输入主题开始搜索，或加载离线演示查看报告。</p><div class="empty-tags"><span>问题与文章</span><span>正文与评论</span><span>外部证据</span></div></div></div>
         <div class="analysis-footer">
           <div class="analysis-setup">
             <div class="label-row"><label for="analysis-model-select">本次分析模型</label><button class="text-button" id="manage-models" type="button" aria-controls="model-settings">管理模型</button></div>
@@ -102,14 +147,14 @@
     </section>
 
     <section id="report-section" class="report-section" aria-labelledby="report-title">
-      <div class="report-heading"><div class="section-heading"><span class="step-number">03</span><div><h2 id="report-title">观点分析报告</h2><p>每一项判断，都有可查看的理由</p></div></div><div class="report-actions" id="report-actions" hidden><button class="button secondary-button" id="export-json" type="button">下载 JSON</button><button class="button secondary-button" id="export-markdown" type="button">下载 Markdown</button></div></div>
+      <div class="report-heading"><div class="section-heading"><span class="step-number" id="report-step">03</span><div><h2 id="report-title">观点分析报告</h2><p id="report-description">观点、证据与评分</p></div></div><div class="report-actions" id="report-actions" hidden><button class="button secondary-button" id="export-json" type="button">下载 JSON</button><button class="button secondary-button" id="export-markdown" type="button">下载 Markdown</button></div></div>
       <p id="report-model" class="report-model" hidden></p>
-      <div id="analysis-progress" class="analysis-progress panel" role="status" aria-live="polite" hidden><div class="spinner" aria-hidden="true"></div><div><strong>正在提炼观点并核验证据</strong><p>这是一次完整分析请求，可能需要数分钟。结果返回后会自动显示，请保持页面打开。</p></div></div>
+      <div id="analysis-progress" class="analysis-progress panel" role="status" aria-live="polite" hidden><div class="spinner" aria-hidden="true"></div><div><strong id="analysis-progress-title">正在提炼观点并核验证据</strong><p>这是一次完整分析请求，可能需要数分钟。结果返回后会自动显示，请保持页面打开。</p></div></div>
       <div id="report-content"><div class="report-placeholder panel"><span aria-hidden="true">◎</span><div><h3>让结论经得起追问</h3><p>选择材料并开始分析后，这里会呈现共识、分歧、事实核验和观点质量评分。</p></div></div></div>
     </section>
 
-    <section class="methodology" aria-label="评分规则"><div><p class="eyebrow">评分如何产生</p><h2>评价观点的质量，<br>保留判断的边界。</h2><p>AI 辅助评价不等于事实裁定。资料不足的观点保留“待核验”，价值判断与未来预测分别处理。</p></div><div class="score-method"><div><span>事实准确性</span><strong>30</strong></div><div><span>证据质量</span><strong>25</strong></div><div><span>推理质量</span><strong>20</strong></div><div><span>认知深度</span><strong>15</strong></div><div><span>边界与不确定性</span><strong>10</strong></div><p>认知深度指对机制、反例与适用条件的理解，不表示公众认知比例。报告不把不同观点的得分平均为事件分数。</p></div></section>
+    <section id="topic-method" class="methodology" aria-label="评分规则"><div><p class="eyebrow">评分如何产生</p><h2>评价观点的质量，<br>保留判断的边界。</h2><p>AI 辅助评价不等于事实裁定。资料不足的观点保留“待核验”，价值判断与未来预测分别处理。</p></div><div class="score-method"><div><span>事实准确性</span><strong>30</strong></div><div><span>证据质量</span><strong>25</strong></div><div><span>推理质量</span><strong>20</strong></div><div><span>认知深度</span><strong>15</strong></div><div><span>边界与不确定性</span><strong>10</strong></div><p>认知深度指对机制、反例与适用条件的理解，不表示公众认知比例。报告不把不同观点的得分平均为事件分数。</p></div></section>
   </main>
-  <footer class="site-footer"><span>知见 · 知乎事件观点分析器</span><span>保留来源 · 区分事实与立场 · 允许未知</span></footer>
+  <footer class="site-footer"><span>知见 / ZHĪJIÀN</span><span>保留来源 · 区分事实与立场</span></footer>
 </body>
 </html>
