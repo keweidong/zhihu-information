@@ -1,0 +1,32 @@
+{
+  "event": "替换为你要研究的事件名称",
+  "sources": [
+    {
+      "id": "s1",
+      "title": "替换为文章或回答标题",
+      "url": "https://example.com/replace-with-original-source",
+      "author": "原作者",
+      "kind": "answer",
+      "text": "替换为你有权使用的完整正文。不要把摘要标记为全文。",
+      "content_scope": "full",
+      "votes": null,
+      "comment_count": null,
+      "created_at": "",
+      "comments_scope": "sample",
+      "comments": [
+        {"id": "s1-c1", "text": "替换为评论内容，保留必要上下文。", "parent_id": null, "votes": null},
+        {"id": "s1-c2", "text": "替换为回复内容。没有回复时删除此项。", "parent_id": "s1-c1", "votes": null}
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "title": "替换为独立原始证据标题",
+      "url": "https://example.com/replace-with-evidence-source",
+      "text": "替换为与你的观点有关且有权使用的原始证据正文，保留范围、条件和反例。",
+      "scope": "full",
+      "published_at": ""
+    }
+  ]
+}
